@@ -4,10 +4,44 @@ import * as React from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { Users, Mail, Phone, Edit3, Trash2, Search, UserPlus, CheckCircle2, Clock, DollarSign, Zap, Plus, ArrowLeft, X, Send, MessageSquare, CheckCheck } from 'lucide-react';
-import { auth as authApi, students as studentsApi } from '@/lib/api';
+import { auth as authApi, students as studentsApi, pricing as pricingApi } from '@/lib/api';
 import ImageUploader from '@/components/admin/ImageUploader';
 import ConfirmDialog from '@/components/admin/ConfirmDialog';
 import MessageDialog from '@/components/admin/MessageDialog';
+
+// Fallback shown only until the plans configured on /admin/pricing have loaded.
+const fallbackCourseOptions = [
+  { title: '3 Months Course', price: '8,000/-' },
+  { title: 'Monthly Plan', price: '3,000/-' },
+];
+
+function normalizeCourseOptions(plans: unknown): { title: string; price?: string }[] {
+  if (!Array.isArray(plans)) return [];
+  const seen = new Set<string>();
+  const options: { title: string; price?: string }[] = [];
+  for (const plan of plans as Record<string, unknown>[]) {
+    const title = typeof plan?.title === 'string' ? plan.title.trim() : '';
+    if (!title || seen.has(title)) continue;
+    seen.add(title);
+    options.push({ title, price: typeof plan.price === 'string' ? plan.price : undefined });
+  }
+  return options;
+}
+
+function parsePriceValue(price?: string): number {
+  const value = parseFloat((price || '').replace(/[^0-9.]/g, ''));
+  return Number.isNaN(value) ? NaN : value;
+}
+
+function planDurationMonths(title: string): number {
+  const normalized = title.toLowerCase();
+  const yearMatch = normalized.match(/(\d+)\s*years?/);
+  if (yearMatch) return parseInt(yearMatch[1], 10) * 12;
+  if (/annual|yearly/.test(normalized)) return 12;
+  const monthMatch = normalized.match(/(\d+)\s*months?/);
+  if (monthMatch) return parseInt(monthMatch[1], 10);
+  return 1;
+}
 
 const defaultStudents = [
   { id: "st-1", name: "Tanvir Rahman", email: "tanvir@gmail.com", phone: "01711223344", course: "3 Months Course", status: "Active", enrolledDate: "2026-05-10", image: "/images/placeholder.svg" },
@@ -18,6 +52,8 @@ const defaultStudents = [
 ];
 
 export default function StudentsPage() {
+  const [courseOptions, setCourseOptions] = React.useState<{ title: string; price?: string }[]>(fallbackCourseOptions);
+  const defaultCourse = courseOptions[0]?.title || '3 Months Course';
   const [students, setStudents] = React.useState<typeof defaultStudents>([]);
   const [athleteSubTab, setAthleteSubTab] = React.useState<'list' | 'form'>('list');
   const [editingStudentId, setEditingStudentId] = React.useState<string | null>(null);
@@ -41,6 +77,25 @@ export default function StudentsPage() {
 
   React.useEffect(() => {
     const load = async () => {
+      // Target Course options come from the plans configured on /admin/pricing.
+      // Seed from the pricing page's localStorage cache first, then refresh from the API.
+      try {
+        const storedPricing = localStorage.getItem('invictus_pricing');
+        if (storedPricing) {
+          const parsed = normalizeCourseOptions(JSON.parse(storedPricing));
+          if (parsed.length) setCourseOptions(parsed);
+        }
+      } catch {}
+      try {
+        const pricingRes = await pricingApi.list();
+        if (pricingRes.success && pricingRes.data) {
+          const parsed = normalizeCourseOptions(pricingRes.data);
+          if (parsed.length) {
+            setCourseOptions(parsed);
+            syncToStorage('invictus_pricing', pricingRes.data);
+          }
+        }
+      } catch {}
       try {
         const res = await studentsApi.list();
         if (res.success && res.data) {
@@ -59,6 +114,14 @@ export default function StudentsPage() {
     };
     load();
   }, []);
+
+  // Keep the new-student form on a course that exists in the pricing plans.
+  React.useEffect(() => {
+    if (!courseOptions.length) return;
+    const titles = courseOptions.map((c) => c.title);
+    setNewStudent((prev) => (titles.includes(prev.course) ? prev : { ...prev, course: titles[0] }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [courseOptions]);
 
   const handleAddStudent = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -81,7 +144,7 @@ export default function StudentsPage() {
     syncToStorage('invictus_students', updated);
     const createRes = await studentsApi.create(newlyCreated);
     if (!createRes.success) triggerNotification('Failed to sync: ' + (createRes.error || 'server error'), 'error');
-    setNewStudent({ name: '', email: '', phone: '', course: '3 Months Course', status: 'Pending', image: '' });
+    setNewStudent({ name: '', email: '', phone: '', course: defaultCourse, status: 'Pending', image: '' });
     setAthleteSubTab('list');
     triggerNotification(`Athlete ${newlyCreated.name} successfully registered!`);
   };
@@ -182,10 +245,27 @@ export default function StudentsPage() {
 
   const estimatedRevenue = students.reduce((acc, current) => {
     if (current.status !== 'Active') return acc;
+    const plan = courseOptions.find((c) => c.title === current.course);
+    const price = plan ? parsePriceValue(plan.price) : NaN;
+    if (!Number.isNaN(price) && price > 0) return acc + price / planDurationMonths(current.course);
+    // Legacy fallbacks for courses that predate the pricing plans.
     if (current.course === 'Monthly Plan') return acc + 3000;
     if (current.course === '3 Months Course') return acc + (8000 / 3);
     return acc;
   }, 0);
+
+  // Options from /admin/pricing, plus the student's existing course if it
+  // is no longer a current plan (so editing never silently drops it).
+  const renderCourseOptions = (selectedCourse: string) => {
+    const titles = courseOptions.map((c) => c.title).filter(Boolean);
+    const options = selectedCourse && !titles.includes(selectedCourse)
+      ? [selectedCourse, ...titles]
+      : titles;
+    if (!options.length) return <option value="">No pricing plans found</option>;
+    return options.map((title) => (
+      <option key={title} value={title}>{title}</option>
+    ));
+  };
 
   return (
     <div className="min-h-screen bg-brand-primary text-white font-sans antialiased relative">
@@ -289,7 +369,7 @@ export default function StudentsPage() {
                   onClick={() => {
                     setAthleteSubTab('form');
                     setEditingStudentId(null);
-                    setNewStudent({ name: '', email: '', phone: '', course: '3 Months Course', status: 'Pending', image: '' });
+                    setNewStudent({ name: '', email: '', phone: '', course: defaultCourse, status: 'Pending', image: '' });
                   }}
                   className={`px-4 py-2 text-xs font-bold uppercase tracking-wider rounded-xl transition-all border min-h-[40px] cursor-pointer ${
                     athleteSubTab === 'form' && !editingStudentId
@@ -334,8 +414,7 @@ export default function StudentsPage() {
                         <div className="space-y-2">
                           <label className="text-brand-muted font-bold tracking-wider uppercase text-[10px]">Target Course</label>
                           <select value={editingStudentForm.course} onChange={(e) => setEditingStudentForm({...editingStudentForm, course: e.target.value})} className="w-full bg-brand-primary border border-brand-border p-3.5 rounded-xl text-white focus:border-brand-accent focus:outline-none h-[48px] text-xs cursor-pointer">
-                            <option value="3 Months Course">3 Months Core</option>
-                            <option value="Monthly Plan">Monthly Plan</option>
+                            {renderCourseOptions(editingStudentForm.course)}
                           </select>
                         </div>
                         <div className="space-y-2">
@@ -379,8 +458,7 @@ export default function StudentsPage() {
                         <div className="space-y-2">
                           <label className="text-brand-muted font-bold tracking-wider uppercase text-[10px]">Target Course</label>
                           <select value={newStudent.course} onChange={(e) => setNewStudent({...newStudent, course: e.target.value})} className="w-full bg-brand-primary border border-brand-border p-3.5 rounded-xl text-white focus:border-brand-accent focus:outline-none h-[48px] text-xs cursor-pointer">
-                            <option value="3 Months Course">3 Months Core</option>
-                            <option value="Monthly Plan">Monthly Plan</option>
+                            {renderCourseOptions(newStudent.course)}
                           </select>
                         </div>
                         <div className="space-y-2">
