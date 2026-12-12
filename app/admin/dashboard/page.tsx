@@ -139,6 +139,7 @@ export default function DashboardPage() {
         rows.map((s) => ({
           ...s,
           enrolledDate: s.enrolledDate || (s as unknown as Record<string, string>).enrolled_date || '',
+          courseFee: s.courseFee ?? (s as unknown as Record<string, number | null>).course_fee ?? undefined,
         })),
       );
       apply(pricingRes, 'invictus_pricing', setPricingPlans);
@@ -157,6 +158,10 @@ export default function DashboardPage() {
   const pendingOrders = orders.filter((o) => o.status === 'Pending');
 
   const estimatedIncome = activeStudents.reduce((acc, current) => {
+    // A student's own fee (when set) overrides the course's list price.
+    if (typeof current.courseFee === 'number' && current.courseFee > 0) {
+      return acc + current.courseFee / planDurationMonths(current.course);
+    }
     const plan = pricingPlans.find((p) => p.title === current.course);
     const price = plan ? parsePriceValue(plan.price) : NaN;
     if (!Number.isNaN(price) && price > 0) return acc + price / planDurationMonths(current.course);

@@ -14,6 +14,7 @@ interface StudentDetail {
   email: string;
   phone: string;
   course: string;
+  courseFee?: number | null;
   status: string;
   enrolledDate: string;
   image: string;
@@ -21,8 +22,16 @@ interface StudentDetail {
 
 const defaultStudent: StudentDetail = {
   id: '', name: 'Unknown Athlete', email: 'N/A', phone: 'N/A',
-  course: 'N/A', status: 'Pending', enrolledDate: '', image: ''
+  course: 'N/A', courseFee: null, status: 'Pending', enrolledDate: '', image: ''
 };
+
+function normalizeStudent(row: any): StudentDetail {
+  return {
+    ...row,
+    enrolledDate: row.enrolledDate || row.enrolled_date || '',
+    courseFee: row.courseFee ?? row.course_fee ?? null,
+  };
+}
 
 export default function StudentDetailPage() {
   const params = useParams();
@@ -47,14 +56,14 @@ export default function StudentDetailPage() {
         const res = await studentsApi.list();
         if (res.success && res.data) {
           const found = res.data.find((s: any) => s.id === id);
-          if (found) { setStudent(found); setLoading(false); return; }
+          if (found) { setStudent(normalizeStudent(found)); setLoading(false); return; }
         }
       } catch {}
       const stored = localStorage.getItem('invictus_students');
       if (stored) {
         const parsed = JSON.parse(stored);
         const found = parsed.find((s: any) => s.id === id);
-        if (found) { setStudent(found); setLoading(false); return; }
+        if (found) { setStudent(normalizeStudent(found)); setLoading(false); return; }
       }
       setStudent(defaultStudent);
       setLoading(false);
@@ -221,6 +230,12 @@ export default function StudentDetailPage() {
             <div className="flex items-center justify-between p-4 bg-brand-primary/50 border border-brand-border/40 rounded-xl">
               <span className="text-[10px] font-mono font-bold text-brand-muted uppercase tracking-wider">Course Plan</span>
               <span className="text-sm font-bold text-brand-accent">{student.course}</span>
+            </div>
+            <div className="flex items-center justify-between p-4 bg-brand-primary/50 border border-brand-border/40 rounded-xl">
+              <span className="text-[10px] font-mono font-bold text-brand-muted uppercase tracking-wider">Course Fee</span>
+              <span className="text-sm font-mono font-bold text-brand-accent">
+                {typeof student.courseFee === 'number' ? `৳${student.courseFee.toLocaleString()}` : 'As per course plan'}
+              </span>
             </div>
             <div className="flex items-center justify-between p-4 bg-brand-primary/50 border border-brand-border/40 rounded-xl">
               <span className="text-[10px] font-mono font-bold text-brand-muted uppercase tracking-wider">Registration Date</span>

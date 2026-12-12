@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS students (
   email TEXT DEFAULT 'N/A',
   phone TEXT NOT NULL,
   course TEXT NOT NULL,
+  course_fee DECIMAL(10,2),
   status TEXT NOT NULL DEFAULT 'Pending' CHECK (status IN ('Active', 'Pending', 'Canceled')),
   enrolled_date TEXT NOT NULL,
   image TEXT DEFAULT '',

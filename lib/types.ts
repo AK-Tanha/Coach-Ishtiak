@@ -4,6 +4,7 @@ export interface Student {
   email: string;
   phone: string;
   course: string;
+  courseFee?: number | null;
   status: 'Active' | 'Pending' | 'Canceled';
   enrolledDate: string;
   image: string;

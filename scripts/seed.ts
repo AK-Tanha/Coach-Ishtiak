@@ -6,11 +6,11 @@ async function seed() {
 
   // Seed students
   const students = [
-    { id: 'st-1', name: 'Tanvir Rahman', email: 'tanvir@gmail.com', phone: '01711223344', course: '3 Months Course', status: 'Active', enrolled_date: '2026-05-10', image: 'https://picsum.photos/seed/tanvir/800/800' },
-    { id: 'st-2', name: 'Fahim Ahmed', email: 'fahim.ah@gmail.com', phone: '01822445566', course: 'Monthly Plan', status: 'Pending', enrolled_date: '2026-05-18', image: 'https://picsum.photos/seed/fahim/800/800' },
-    { id: 'st-3', name: 'Imtiaz Hassan', email: 'imtiaz@hassan.info', phone: '01677338899', course: '3 Months Course', status: 'Active', enrolled_date: '2026-04-12', image: '' },
-    { id: 'st-4', name: 'Anika Bushra', email: 'anika.bushra@outlook.com', phone: '01944112233', course: '3 Months Course', status: 'Active', enrolled_date: '2026-05-02', image: '' },
-    { id: 'st-5', name: 'Raihan Kabir', email: 'raihan@kabir.net', phone: '01588667744', course: 'Monthly Plan', status: 'Canceled', enrolled_date: '2026-05-15', image: '' },
+    { id: 'st-1', name: 'Tanvir Rahman', email: 'tanvir@gmail.com', phone: '01711223344', course: '3 Months Course', course_fee: 8000, status: 'Active', enrolled_date: '2026-05-10', image: 'https://picsum.photos/seed/tanvir/800/800' },
+    { id: 'st-2', name: 'Fahim Ahmed', email: 'fahim.ah@gmail.com', phone: '01822445566', course: 'Monthly Plan', course_fee: 3000, status: 'Pending', enrolled_date: '2026-05-18', image: 'https://picsum.photos/seed/fahim/800/800' },
+    { id: 'st-3', name: 'Imtiaz Hassan', email: 'imtiaz@hassan.info', phone: '01677338899', course: '3 Months Course', course_fee: 8000, status: 'Active', enrolled_date: '2026-04-12', image: '' },
+    { id: 'st-4', name: 'Anika Bushra', email: 'anika.bushra@outlook.com', phone: '01944112233', course: '3 Months Course', course_fee: 8000, status: 'Active', enrolled_date: '2026-05-02', image: '' },
+    { id: 'st-5', name: 'Raihan Kabir', email: 'raihan@kabir.net', phone: '01588667744', course: 'Monthly Plan', course_fee: 3000, status: 'Canceled', enrolled_date: '2026-05-15', image: '' },
   ];
 
   for (const student of students) {

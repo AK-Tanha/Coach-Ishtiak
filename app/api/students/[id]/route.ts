@@ -2,6 +2,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabase-server';
 import { requireAuth } from '@/lib/auth';
 
+function parseCourseFee(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const parsed = typeof value === 'number' ? value : parseFloat(String(value).replace(/[^0-9.]/g, ''));
+  return Number.isNaN(parsed) || parsed < 0 ? null : parsed;
+}
+
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const user = requireAuth(request);
   if (!user) return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
@@ -27,22 +33,36 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
 
   try {
     const body = await request.json();
-    const { name, email, phone, course, status, image } = body;
+    const { name, email, phone, course, courseFee, course_fee, status, image } = body;
 
     const updates: Record<string, unknown> = {};
     if (name !== undefined) updates.name = name;
     if (email !== undefined) updates.email = email;
     if (phone !== undefined) updates.phone = phone;
     if (course !== undefined) updates.course = course;
+    if (courseFee !== undefined || course_fee !== undefined) {
+      updates.course_fee = parseCourseFee(courseFee ?? course_fee);
+    }
     if (status !== undefined) updates.status = status;
     if (image !== undefined) updates.image = image;
 
-    const { data, error } = await getSupabaseAdmin()
+    let { data, error } = await getSupabaseAdmin()
       .from('students')
       .update(updates as never)
       .eq('id', id)
       .select()
       .single();
+
+    // Still works before scripts/04-course-fee.sql has been run.
+    if (error && /course_fee/.test(error.message)) {
+      const { course_fee: _omit, ...withoutFee } = updates;
+      ({ data, error } = await getSupabaseAdmin()
+        .from('students')
+        .update(withoutFee as never)
+        .eq('id', id)
+        .select()
+        .single());
+    }
 
     if (error) {
       return NextResponse.json({ success: false, error: error.message }, { status: 500 });

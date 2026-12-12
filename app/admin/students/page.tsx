@@ -33,6 +33,23 @@ function parsePriceValue(price?: string): number {
   return Number.isNaN(value) ? NaN : value;
 }
 
+// The fee actually charged to this student: usually the plan's list price,
+// but editable per student because the same course can cost different
+// amounts for different athletes. Empty/invalid means "use the plan price".
+function parseCourseFee(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const parsed = typeof value === 'number' ? value : parsePriceValue(String(value));
+  return Number.isNaN(parsed) || parsed < 0 ? null : parsed;
+}
+
+function normalizeStudentRow(row: any) {
+  return {
+    ...row,
+    enrolledDate: row.enrolledDate || row.enrolled_date || '',
+    courseFee: row.courseFee ?? row.course_fee ?? undefined,
+  };
+}
+
 function planDurationMonths(title: string): number {
   const normalized = title.toLowerCase();
   const yearMatch = normalized.match(/(\d+)\s*years?/);
@@ -54,11 +71,11 @@ const defaultStudents = [
 export default function StudentsPage() {
   const [courseOptions, setCourseOptions] = React.useState<{ title: string; price?: string }[]>(fallbackCourseOptions);
   const defaultCourse = courseOptions[0]?.title || '3 Months Course';
-  const [students, setStudents] = React.useState<typeof defaultStudents>([]);
+  const [students, setStudents] = React.useState<((typeof defaultStudents)[number] & { courseFee?: number })[]>([]);
   const [athleteSubTab, setAthleteSubTab] = React.useState<'list' | 'form'>('list');
   const [editingStudentId, setEditingStudentId] = React.useState<string | null>(null);
-  const [editingStudentForm, setEditingStudentForm] = React.useState({ name: '', email: '', phone: '', course: '3 Months Course', status: 'Pending', image: '' });
-  const [newStudent, setNewStudent] = React.useState({ name: '', email: '', phone: '', course: '3 Months Course', status: 'Pending', image: '' });
+  const [editingStudentForm, setEditingStudentForm] = React.useState({ name: '', email: '', phone: '', course: '3 Months Course', courseFee: '', status: 'Pending', image: '' });
+  const [newStudent, setNewStudent] = React.useState({ name: '', email: '', phone: '', course: '3 Months Course', courseFee: '', status: 'Pending', image: '' });
   const [studentSearch, setStudentSearch] = React.useState('');
   const [studentFilter, setStudentFilter] = React.useState('All');
   const [confirmDelete, setConfirmDelete] = React.useState<{ id: string; name: string } | null>(null);
@@ -73,6 +90,14 @@ export default function StudentsPage() {
 
   const syncToStorage = (key: string, data: any) => {
     localStorage.setItem(key, JSON.stringify(data));
+  };
+
+  // Initial fee shown in the editable field when a course is selected:
+  // the pricing plan's list price for that course.
+  const feeForCourse = (courseTitle: string): string => {
+    const plan = courseOptions.find((c) => c.title === courseTitle);
+    const price = plan ? parsePriceValue(plan.price) : NaN;
+    return Number.isNaN(price) ? '' : String(Math.round(price));
   };
 
   React.useEffect(() => {
@@ -99,14 +124,14 @@ export default function StudentsPage() {
       try {
         const res = await studentsApi.list();
         if (res.success && res.data) {
-          setStudents(res.data);
+          setStudents(res.data.map(normalizeStudentRow));
           syncToStorage('invictus_students', res.data);
           return;
         }
       } catch {}
       const stored = localStorage.getItem('invictus_students');
       if (stored) {
-        setStudents(JSON.parse(stored));
+        setStudents(JSON.parse(stored).map(normalizeStudentRow));
       } else {
         setStudents(defaultStudents);
         syncToStorage('invictus_students', defaultStudents);
@@ -115,11 +140,18 @@ export default function StudentsPage() {
     load();
   }, []);
 
-  // Keep the new-student form on a course that exists in the pricing plans.
+  // Keep the new-student form on a course that exists in the pricing plans,
+  // and pre-fill its (editable) fee with that course's list price.
   React.useEffect(() => {
     if (!courseOptions.length) return;
     const titles = courseOptions.map((c) => c.title);
-    setNewStudent((prev) => (titles.includes(prev.course) ? prev : { ...prev, course: titles[0] }));
+    setNewStudent((prev) => {
+      if (!titles.includes(prev.course)) {
+        return { ...prev, course: titles[0], courseFee: feeForCourse(titles[0]) };
+      }
+      if (!prev.courseFee) return { ...prev, courseFee: feeForCourse(prev.course) };
+      return prev;
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [courseOptions]);
 
@@ -135,6 +167,7 @@ export default function StudentsPage() {
       email: newStudent.email || "N/A",
       phone: newStudent.phone,
       course: newStudent.course,
+      courseFee: parseCourseFee(newStudent.courseFee) ?? undefined,
       status: newStudent.status as 'Active' | 'Pending' | 'Canceled',
       enrolledDate: new Date().toISOString().split('T')[0],
       image: newStudent.image || ""
@@ -142,9 +175,9 @@ export default function StudentsPage() {
     const updated = [newlyCreated, ...students];
     setStudents(updated);
     syncToStorage('invictus_students', updated);
-    const createRes = await studentsApi.create(newlyCreated);
+    const createRes = await studentsApi.create({ ...newlyCreated, courseFee: parseCourseFee(newStudent.courseFee) });
     if (!createRes.success) triggerNotification('Failed to sync: ' + (createRes.error || 'server error'), 'error');
-    setNewStudent({ name: '', email: '', phone: '', course: defaultCourse, status: 'Pending', image: '' });
+    setNewStudent({ name: '', email: '', phone: '', course: defaultCourse, courseFee: feeForCourse(defaultCourse), status: 'Pending', image: '' });
     setAthleteSubTab('list');
     triggerNotification(`Athlete ${newlyCreated.name} successfully registered!`);
   };
@@ -156,6 +189,8 @@ export default function StudentsPage() {
       email: student.email === 'N/A' || !student.email ? '' : student.email,
       phone: student.phone,
       course: student.course,
+      // Previously saved per-student fee if any, otherwise the course's list price.
+      courseFee: String(parseCourseFee(student.courseFee ?? student.course_fee) ?? feeForCourse(student.course) ?? ''),
       status: student.status,
       image: student.image || ''
     });
@@ -168,6 +203,7 @@ export default function StudentsPage() {
       triggerNotification('Name and Phone are required.', 'error');
       return;
     }
+    const fee = parseCourseFee(editingStudentForm.courseFee);
     const updated = students.map(s => {
       if (s.id === id) {
         return {
@@ -176,6 +212,7 @@ export default function StudentsPage() {
           email: editingStudentForm.email || 'N/A',
           phone: editingStudentForm.phone,
           course: editingStudentForm.course,
+          courseFee: fee ?? undefined,
           status: editingStudentForm.status,
           image: editingStudentForm.image
         };
@@ -184,7 +221,7 @@ export default function StudentsPage() {
     });
     setStudents(updated);
     syncToStorage('invictus_students', updated);
-    const updateRes = await studentsApi.update(id, { ...editingStudentForm, status: editingStudentForm.status as 'Active' | 'Pending' | 'Canceled' });
+    const updateRes = await studentsApi.update(id, { ...editingStudentForm, courseFee: fee, status: editingStudentForm.status as 'Active' | 'Pending' | 'Canceled' });
     if (!updateRes.success) triggerNotification('Failed to sync: ' + (updateRes.error || 'server error'), 'error');
     setEditingStudentId(null);
     setAthleteSubTab('list');
@@ -245,6 +282,9 @@ export default function StudentsPage() {
 
   const estimatedRevenue = students.reduce((acc, current) => {
     if (current.status !== 'Active') return acc;
+    // A student's own fee (when set) overrides the course's list price.
+    const studentFee = parseCourseFee((current as any).courseFee ?? (current as any).course_fee);
+    if (studentFee !== null && studentFee > 0) return acc + studentFee / planDurationMonths(current.course);
     const plan = courseOptions.find((c) => c.title === current.course);
     const price = plan ? parsePriceValue(plan.price) : NaN;
     if (!Number.isNaN(price) && price > 0) return acc + price / planDurationMonths(current.course);
@@ -265,6 +305,44 @@ export default function StudentsPage() {
     return options.map((title) => (
       <option key={title} value={title}>{title}</option>
     ));
+  };
+
+  // Appears under Target Course once a course is selected. Pre-filled with
+  // the course's list price from /admin/pricing, but editable because the
+  // fee for the same course can vary student to student.
+  const renderCourseFeeField = (
+    course: string,
+    fee: string,
+    onFeeChange: (value: string) => void,
+    inputId: string,
+  ) => {
+    if (!course) return null;
+    const plan = courseOptions.find((c) => c.title === course);
+    const listFee = plan ? parsePriceValue(plan.price) : NaN;
+    const currentFee = parseCourseFee(fee);
+    const isCustomFee = currentFee !== null && !Number.isNaN(listFee) && currentFee !== listFee;
+    return (
+      <div className="space-y-2 animate-in fade-in slide-in-from-top-1 duration-200">
+        <label htmlFor={inputId} className="text-brand-muted font-bold tracking-wider uppercase text-[10px] flex items-center gap-2">
+          Course Fee (৳)
+          {isCustomFee && (
+            <span className="px-1.5 py-0.5 bg-brand-accent/15 border border-brand-accent/30 text-brand-accent rounded text-[8px] font-black tracking-widest">CUSTOM</span>
+          )}
+        </label>
+        <input
+          id={inputId}
+          type="text"
+          inputMode="numeric"
+          value={fee}
+          onChange={(e) => onFeeChange(e.target.value.replace(/[^0-9]/g, ''))}
+          placeholder={plan?.price || 'e.g. 8000'}
+          className="w-full bg-brand-primary border border-brand-border p-3.5 rounded-xl text-brand-accent text-sm font-mono focus:border-brand-accent focus:outline-none transition-colors"
+        />
+        <p className="text-[10px] text-brand-muted font-mono">
+          {plan ? `List fee: ${plan.price} — adjust if this student pays a different amount.` : 'Enter the fee charged to this student.'}
+        </p>
+      </div>
+    );
   };
 
   return (
@@ -369,7 +447,7 @@ export default function StudentsPage() {
                   onClick={() => {
                     setAthleteSubTab('form');
                     setEditingStudentId(null);
-                    setNewStudent({ name: '', email: '', phone: '', course: defaultCourse, status: 'Pending', image: '' });
+                    setNewStudent({ name: '', email: '', phone: '', course: defaultCourse, courseFee: feeForCourse(defaultCourse), status: 'Pending', image: '' });
                   }}
                   className={`px-4 py-2 text-xs font-bold uppercase tracking-wider rounded-xl transition-all border min-h-[40px] cursor-pointer ${
                     athleteSubTab === 'form' && !editingStudentId
@@ -413,9 +491,10 @@ export default function StudentsPage() {
                       <div className="grid grid-cols-2 gap-4">
                         <div className="space-y-2">
                           <label className="text-brand-muted font-bold tracking-wider uppercase text-[10px]">Target Course</label>
-                          <select value={editingStudentForm.course} onChange={(e) => setEditingStudentForm({...editingStudentForm, course: e.target.value})} className="w-full bg-brand-primary border border-brand-border p-3.5 rounded-xl text-white focus:border-brand-accent focus:outline-none h-[48px] text-xs cursor-pointer">
+                          <select value={editingStudentForm.course} onChange={(e) => setEditingStudentForm({...editingStudentForm, course: e.target.value, courseFee: feeForCourse(e.target.value)})} className="w-full bg-brand-primary border border-brand-border p-3.5 rounded-xl text-white focus:border-brand-accent focus:outline-none h-[48px] text-xs cursor-pointer">
                             {renderCourseOptions(editingStudentForm.course)}
                           </select>
+                          {renderCourseFeeField(editingStudentForm.course, editingStudentForm.courseFee, (value) => setEditingStudentForm({...editingStudentForm, courseFee: value}), 'edit-course-fee')}
                         </div>
                         <div className="space-y-2">
                           <label className="text-brand-muted font-bold tracking-wider uppercase text-[10px]">Status</label>
@@ -457,9 +536,10 @@ export default function StudentsPage() {
                       <div className="grid grid-cols-2 gap-4">
                         <div className="space-y-2">
                           <label className="text-brand-muted font-bold tracking-wider uppercase text-[10px]">Target Course</label>
-                          <select value={newStudent.course} onChange={(e) => setNewStudent({...newStudent, course: e.target.value})} className="w-full bg-brand-primary border border-brand-border p-3.5 rounded-xl text-white focus:border-brand-accent focus:outline-none h-[48px] text-xs cursor-pointer">
+                          <select value={newStudent.course} onChange={(e) => setNewStudent({...newStudent, course: e.target.value, courseFee: feeForCourse(e.target.value)})} className="w-full bg-brand-primary border border-brand-border p-3.5 rounded-xl text-white focus:border-brand-accent focus:outline-none h-[48px] text-xs cursor-pointer">
                             {renderCourseOptions(newStudent.course)}
                           </select>
+                          {renderCourseFeeField(newStudent.course, newStudent.courseFee, (value) => setNewStudent({...newStudent, courseFee: value}), 'new-course-fee')}
                         </div>
                         <div className="space-y-2">
                           <label className="text-brand-muted font-bold tracking-wider uppercase text-[10px]">Initial Status</label>
@@ -572,9 +652,16 @@ export default function StudentsPage() {
                               <div className="text-xs text-brand-muted/75">{athlete.email}</div>
                             </td>
                             <td className="p-4">
-                              <span className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-brand-primary border border-brand-border/60 text-white/90">
-                                {athlete.course}
-                              </span>
+                              <div className="flex flex-col gap-1 items-start">
+                                <span className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-brand-primary border border-brand-border/60 text-white/90">
+                                  {athlete.course}
+                                </span>
+                                {parseCourseFee((athlete as any).courseFee ?? (athlete as any).course_fee) !== null && (
+                                  <span className="text-[10px] font-mono font-bold text-brand-accent">
+                                    ৳{parseCourseFee((athlete as any).courseFee ?? (athlete as any).course_fee)?.toLocaleString()}
+                                  </span>
+                                )}
+                              </div>
                             </td>
                             <td className="p-4">
                               <button onClick={() => handleToggleStudentStatus(athlete.id, athlete.status)} className={`px-3 py-1 rounded-full text-[9px] font-black uppercase tracking-widest transition-all border shrink-0 cursor-pointer ${
@@ -659,6 +746,11 @@ export default function StudentsPage() {
                           <div>
                             <div className="text-[8px] text-brand-muted uppercase tracking-wider mb-0.5">COURSE</div>
                             <div className="text-brand-accent font-bold truncate">{athlete.course}</div>
+                            {parseCourseFee((athlete as any).courseFee ?? (athlete as any).course_fee) !== null && (
+                              <div className="text-[10px] font-mono font-bold text-brand-accent mt-0.5">
+                                ৳{parseCourseFee((athlete as any).courseFee ?? (athlete as any).course_fee)?.toLocaleString()}
+                              </div>
+                            )}
                           </div>
                           <div className="col-span-2 border-t border-brand-border/30 pt-2 shrink-0">
                             <div className="text-[8px] text-brand-muted uppercase tracking-wider mb-0.5">EMAIL ID</div>
